@@ -31,6 +31,36 @@ variable "captures_origin" {
   type        = string
 }
 
+variable "ipv6_enabled" {
+  description = "Serve the distribution over IPv6 as well as IPv4. false = IPv4 only: clients on a network whose IPv6 route to CloudFront drops connections (seen 17 Dec 2026: ECONNRESET on most IPv6 TLS handshakes to every CloudFront host, IPv4 clean) cannot be sent down it."
+  type        = bool
+  default     = true
+}
+
+variable "web_acl_arn" {
+  description = "WAF web ACL (scope CLOUDFRONT) for the distribution. null = none."
+  type        = string
+  default     = null
+}
+
+variable "origin_lock" {
+  description = "Send origin_secret to the API origin as x-origin-verify (the Lambdas refuse requests without it)."
+  type        = bool
+  default     = false
+}
+
+variable "origin_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+variable "price_class" {
+  description = "CloudFront price class. The flat-rate Free plan refuses any but PriceClass_All (\"not eligible for this subscription tier\"), so the root passes PriceClass_All when it subscribes."
+  type        = string
+  default     = "PriceClass_100"
+}
+
 variable "cloudfront_free_plan_layout" {
   description = "Shape the distribution to fit CloudFront's flat-rate Free plan: five behaviours (/mcp and /mcp/* become /mcp*, /sdk/* is served by the default) and no custom response-headers policies (a viewer-response CloudFront Function sets the same headers). false = the seven-behaviour layout with two response-headers policies. Subscribing to the plan is not part of this module."
   type        = bool
@@ -211,8 +241,9 @@ resource "aws_cloudfront_distribution" "this" {
   aliases             = [var.domain_name]
   default_root_object = "index.html"
   http_version        = "http2and3"
-  is_ipv6_enabled     = true
-  price_class         = "PriceClass_100"
+  is_ipv6_enabled     = var.ipv6_enabled
+  price_class         = var.price_class
+  web_acl_id          = var.web_acl_arn
 
   origin {
     origin_id                = local.static_origin_id
@@ -228,6 +259,15 @@ resource "aws_cloudfront_distribution" "this" {
       https_port             = 443
       origin_protocol_policy = "https-only"
       origin_ssl_protocols   = ["TLSv1.2"]
+    }
+
+    # Origin lock: CloudFront replaces any viewer header of the same name with this value.
+    dynamic "custom_header" {
+      for_each = var.origin_lock ? [1] : []
+      content {
+        name  = "x-origin-verify"
+        value = var.origin_secret
+      }
     }
   }
 
@@ -306,6 +346,10 @@ output "distribution_arn" {
 
 output "distribution_domain_name" {
   value = aws_cloudfront_distribution.this.domain_name
+}
+
+output "distribution_hosted_zone_id" {
+  value = aws_cloudfront_distribution.this.hosted_zone_id
 }
 
 output "response_headers" {
